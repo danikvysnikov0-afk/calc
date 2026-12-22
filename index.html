@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Калькулятор</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:#000;color:#fff;font-family:Roboto,system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;max-width:460px;margin:0 auto;padding:10px 12px 14px;user-select:none}
+#top{display:flex;justify-content:flex-end}
+#top button{background:none;border:0;color:#ff9f0a;font-size:16px;padding:6px}
+#screen{flex:1;min-height:110px;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;padding:4px 8px 10px;overflow:hidden}
+#expr,#res{max-width:100%;overflow-wrap:anywhere;text-align:right}
+#expr{font-size:48px;font-weight:300;line-height:1.15}
+#res{font-size:22px;color:#8e8e93;min-height:28px}
+#keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;height:68vh;height:68dvh;grid-auto-rows:1fr}
+#keys button{border:0;border-radius:999px;background:#333;color:#fff;font-size:28px;min-height:0}
+#keys button:active{filter:brightness(1.6)}
+#keys .s{background:#1c1c1e;font-size:22px}
+#keys .g{background:#a5a5a5;color:#000}
+#keys .o{background:#ff9f0a;font-size:34px}
+#hist{position:fixed;inset:0;background:#000;overflow:auto;padding:16px;display:none}
+#hist button{display:block;width:100%;background:none;border:0;border-bottom:1px solid #333;color:#fff;text-align:right;font-size:20px;padding:12px 0;overflow-wrap:anywhere}
+#hist .h{text-align:left;color:#ff9f0a;border:0}
+</style>
+</head>
+<body>
+<div id="top"><button id="hb">История</button></div>
+<div id="screen"><div id="expr">0</div><div id="res"></div></div>
+<div id="keys"></div>
+<div id="hist"></div>
+<script>
+/*core*/
+const gcd=(a,b)=>{a=a<0n?-a:a;while(b){[a,b]=[b,a%b]}return a};
+const R=(n,d=1n)=>{if(d===0n)throw'На ноль делить нельзя';if(d<0n){n=-n;d=-d}const g=gcd(n,d)||1n;n/=g;d/=g;
+  return String(n).length+String(d).length>400?num({n,d}):{n,d}};
+const num=v=>{if(typeof v==='number')return v;let n=v.n,d=v.d;const e=Math.max(String(n).length,String(d).length)-300;
+  if(e>0){const k=10n**BigInt(e);n/=k;d/=k}return Number(n)/Number(d)};
+const fin=x=>{if(Number.isNaN(x))throw'Ошибка';if(!isFinite(x))throw'Слишком большое число';return x};
+const both=(a,b)=>typeof a!=='number'&&typeof b!=='number';
+const add=(a,b)=>both(a,b)?R(a.n*b.d+b.n*a.d,a.d*b.d):fin(num(a)+num(b));
+const neg=a=>typeof a==='number'?-a:{n:-a.n,d:a.d};
+const mul=(a,b)=>both(a,b)?R(a.n*b.n,a.d*b.d):fin(num(a)*num(b));
+const div=(a,b)=>{if(num(b)===0&&(typeof b==='number'||b.n===0n))throw'На ноль делить нельзя';
+  return both(a,b)?R(a.n*b.d,a.d*b.n):fin(num(a)/num(b))};
+function iroot(x,k){if(x<2n)return x;let lo=1n,hi=1n<<(BigInt(x.toString(2).length)/k+1n);
+  while(lo<hi){const m=(lo+hi+1n)/2n;if(m**k<=x)lo=m;else hi=m-1n}return lo}
+function root(a,k){
+  if(num(a)<0){if(k%2n===0n)throw'Корень из отрицательного числа';return neg(root(neg(a),k))}
+  if(typeof a!=='number'){const n=iroot(a.n,k),d=iroot(a.d,k);if(n**k===a.n&&d**k===a.d)return R(n,d)}
+  return fin(Math.pow(num(a),1/Number(k)))}
+function pow(a,b){
+  if(num(a)===0&&num(b)<0)throw'На ноль делить нельзя';
+  if(typeof b!=='number'){
+    if(b.d>1n&&b.d<=100n){a=root(a,b.d);b={n:b.n,d:1n}}
+    if(typeof a!=='number'&&b.d===1n){const e=b.n<0n?-b.n:b.n;
+      if(e*BigInt(String(a.n).length+String(a.d).length)<=800n)return b.n<0n?R(a.d**e,a.n**e):R(a.n**e,a.d**e)}
+  }
+  return fin(Math.pow(num(a),num(b)))}
+function evaluate(tokens){
+  const t=[];
+  for(const x of tokens){
+    if(typeof x==='string'&&/[0-9,]/.test(x)){const l=t[t.length-1];if(l&&l.s!==undefined)l.s+=x;else t.push({s:x})}
+    else t.push(x)}
+  let i=0;
+  const peek=()=>t[i];
+  const starts=x=>x!==undefined&&(typeof x==='object'||x==='('||x==='√'||x==='∛');
+  function expr(){let v=term().v;while(peek()==='+'||peek()==='−'){const op=t[i++],r=term();
+    let b=r.pct?mul(v,r.v):r.v;v=add(v,op==='+'?b:neg(b))}return v}
+  function term(){let a=frac(),v=a.v,pct=a.pct;
+    for(;;){const p=peek();
+      if(p==='×'||p==='÷'){i++;const b=frac().v;v=p==='×'?mul(v,b):div(v,b);pct=false}
+      else if(starts(p)){v=mul(v,frac().v);pct=false}
+      else return{v,pct}}}
+  function frac(){let a=unary();while(peek()==='⁄'){i++;a={v:div(a.v,unary().v),pct:false}}return a}
+  function unary(){if(peek()==='−'){i++;const a=unary();return{v:neg(a.v),pct:a.pct}}
+    let a=postfix();if(peek()==='^'){i++;a={v:pow(a.v,unary().v),pct:false}}return a}
+  function postfix(){let v=primary(),pct=false;while(peek()==='%'){i++;v=div(v,R(100n));pct=true}return{v,pct}}
+  function primary(){const x=t[i++];
+    if(x===undefined)throw'Выражение не закончено';
+    if(x==='('){const v=expr();if(peek()===')')i++;else if(peek()!==undefined)throw'Ошибка';return v}
+    if(x==='√'||x==='∛')return root(postfix().v,x==='√'?2n:3n);
+    if(x.v!==undefined)return x.v;
+    if(x.s!==undefined){const p=x.s.split(',');if(p.length>2||x.s===',')throw'Ошибка';
+      const f=p[1]||'';return R(BigInt((p[0]||'0')+f),10n**BigInt(f.length))}
+    throw'Ошибка'}
+  const v=expr();if(i<t.length)throw'Ошибка';return v}
+const dec=v=>{if(typeof v!=='number'&&v.d===1n&&String(v.n).length<=16)return String(v.n).replace('-','−');
+  let s=String(Number(num(v).toPrecision(12)));return s.replace('.',',').replace(/-/g,'−')};
+const fr=v=>typeof v==='number'||v.d===1n||String(v.n).length+String(v.d).length>16?null:String(v.n).replace('-','−')+'⁄'+v.d;
+/*ui*/
+const $=id=>document.getElementById(id);
+let tok=[],done=null,asFrac=false,history_=[];
+try{history_=JSON.parse(localStorage.getItem('calcHist'))||[]}catch(e){}
+const show=v=>(asFrac&&fr(v))||dec(v);
+const text=a=>a.map(x=>typeof x==='object'?(x.v.d!==1n&&fr(x.v)||x.v.n<0n||num(x.v)<0?'('+show(x.v)+')':show(x.v)):x).join('');
+const valTok=v=>({v});
+function render(err){
+  const e=$('expr'),r=$('res');let main,sub='';
+  if(done){main=show(done.v);const o=asFrac?dec(done.v):fr(done.v);sub=text(done.t)+' ='+(o&&o!==main?'  ('+o+')':'')}
+  else{main=text(tok)||'0';try{if(tok.length>1)sub=show(evaluate(tok))}catch(x){}}
+  e.textContent=main;r.textContent=err||sub;
+  e.style.fontSize=main.length>30?'24px':main.length>16?'32px':'48px'}
+function press(k){
+  const isDigit=/^[0-9,]$/.test(k);
+  if(k==='AC'){tok=[];done=null;asFrac=false}
+  else if(k==='F'){asFrac=!asFrac}
+  else if(k==='⌫'){if(done){done=null}else tok.pop()}
+  else if(k==='='){
+    if(done||!tok.length)return;
+    try{const v=evaluate(tok);asFrac=tok.includes('⁄');done={v,t:tok.slice()};
+      history_.unshift(text(tok)+' = '+show(v));history_=history_.slice(0,50);
+      try{localStorage.setItem('calcHist',JSON.stringify(history_))}catch(e){}
+      tok=[valTok(v)]}
+    catch(x){render(typeof x==='string'?x:'Ошибка');return}}
+  else{
+    if(done){if(isDigit||k==='('||k==='√'||k==='∛')tok=[];done=null}
+    const last=tok[tok.length-1];
+    if(k==='±'){
+      let j=tok.length;while(j&&/^[0-9,]$/.test(tok[j-1]))j--;
+      if(j===tok.length&&typeof last==='object')j--;
+      if(j===tok.length)tok.push('−');
+      else if(tok[j-1]==='−'&&(j===1||['(','+','−','×','÷','^','⁄'].includes(tok[j-2])))tok.splice(j-1,1);
+      else tok.splice(j,0,'−')}
+    else if(k==='x²')tok.push('^','2');
+    else if(k===','){let j=tok.length,has=false;while(j&&/^[0-9,]$/.test(tok[j-1]))if(tok[--j]===',')has=true;
+      if(!has){if(!/^[0-9]$/.test(last))tok.push('0');tok.push(',')}}
+    else{if(isDigit&&(typeof last==='object'||last===')'||last==='%'))tok.push('×');tok.push(k)}}
+  render()}
+[['(','s'],[')','s'],['√','s'],['∛','s'],['^','s','xʸ'],['x²','s'],['⁄','s','a⁄b'],['F','s','½⇄0,5'],
+ ['AC','g'],['⌫','g'],['%','g'],['÷','o'],['7'],['8'],['9'],['×','o'],['4'],['5'],['6'],['−','o'],
+ ['1'],['2'],['3'],['+','o'],['±'],['0'],[','],['=','o']].forEach(([k,c,label])=>{
+  const b=document.createElement('button');b.textContent=label||k;b.className=c||'';b.onclick=()=>press(k);$('keys').appendChild(b)});
+$('hb').onclick=()=>{const h=$('hist');h.textContent='';
+  const add_=(t,f,c)=>{const b=document.createElement('button');b.textContent=t;b.className=c||'';b.onclick=f;h.appendChild(b)};
+  add_('‹ Назад',()=>h.style.display='none','h');
+  history_.forEach(s=>add_(s,()=>h.style.display='none'));
+  if(history_.length)add_('Очистить историю',()=>{history_=[];try{localStorage.removeItem('calcHist')}catch(e){}h.style.display='none'},'h');
+  h.style.display='block'};
+render();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
